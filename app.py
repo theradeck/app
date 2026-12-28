@@ -72,6 +72,25 @@ def set_thread(note_id, thread):
     return note
 
 
+def set_text(note_id, text):
+    """Reword a note, keeping its date and thread. None if there is no such note."""
+    with notes_lock:
+        notes = load_notes()
+        note = next((n for n in notes if n["id"] == note_id), None)
+        if note is None:
+            return None
+        note["text"] = text
+        write_notes(notes)
+    return note
+
+
+def delete_note(note_id):
+    """Remove a note for good. Fine if it is already gone."""
+    with notes_lock:
+        notes = load_notes()
+        write_notes([n for n in notes if n["id"] != note_id])
+
+
 def existing_spelling(thread, notes):
     """"Work" and "work" are one thread: follow the spelling already in use."""
     for note in notes:
@@ -150,6 +169,14 @@ class Handler(BaseHTTPRequestHandler):
             if not self.logged_in():
                 return self.send_json(401, {"error": "Please log in again."})
             self.thread_note(self.path.split("/")[3], body)
+        elif self.path.startswith("/api/notes/") and self.path.endswith("/text"):
+            if not self.logged_in():
+                return self.send_json(401, {"error": "Please log in again."})
+            self.edit_note(self.path.split("/")[3], body)
+        elif self.path.startswith("/api/notes/") and self.path.endswith("/delete"):
+            if not self.logged_in():
+                return self.send_json(401, {"error": "Please log in again."})
+            self.remove_note(self.path.split("/")[3])
         else:
             self.send_error(404)
 
@@ -187,6 +214,32 @@ class Handler(BaseHTTPRequestHandler):
         if note is None:
             return self.send_json(404, {"error": "That note no longer exists."})
         self.send_json(200, note)
+
+    def edit_note(self, note_id, body):
+        try:
+            text = json.loads(body)["text"].strip()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self.send_json(400, {"error": "That note could not be read."})
+        if not text:
+            return self.send_json(400, {"error": "Write something first."})
+        if len(text) > MAX_CHARS:
+            return self.send_json(400, {"error": f"Keep it under {MAX_CHARS} characters."})
+        try:
+            note = set_text(note_id, text)
+        except (OSError, ValueError) as e:
+            self.log_error("Could not save edit: %s", e)
+            return self.send_json(500, {"error": "Your change could not be saved."})
+        if note is None:
+            return self.send_json(404, {"error": "That note no longer exists."})
+        self.send_json(200, note)
+
+    def remove_note(self, note_id):
+        try:
+            delete_note(note_id)
+        except (OSError, ValueError) as e:
+            self.log_error("Could not delete note: %s", e)
+            return self.send_json(500, {"error": "Your note could not be deleted."})
+        self.send_json(200, {})
 
     def session_token(self):
         try:

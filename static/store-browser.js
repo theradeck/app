@@ -60,6 +60,15 @@ const store = (() => {
       write(notes);
       return note;
     },
+    async setText(id, text) {
+      const notes = read();
+      const note = notes.find(n => n.id === id);
+      if (!note) throw new Error('That note no longer exists.');
+      note.text = text.trim();
+      write(notes);
+      return note;
+    },
+    async remove(id) { write(read().filter(n => n.id !== id)); },
     // Add the notes from a backup that aren't here yet. Returns how many.
     async restore(json) {
       let backup;

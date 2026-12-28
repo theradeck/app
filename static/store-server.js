@@ -19,5 +19,7 @@ const store = (() => {
     list: () => api('/api/notes'),      // oldest first
     add: (text, thread) => api('/api/notes', { text, thread }),
     setThread: (id, thread) => api(`/api/notes/${id}/thread`, { thread }),
+    setText: (id, text) => api(`/api/notes/${id}/text`, { text }),
+    remove: id => api(`/api/notes/${id}/delete`, {}),
   };
 })();

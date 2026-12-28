@@ -7,7 +7,7 @@ Live at [theradeck.cc](https://theradeck.cc).
 ## How it works
 
 - **Timeline:** every note is a blade of grass, with today at the left and the past to the right.
-- **Cards:** each note fills the screen. Swipe to move between them.
+- **Cards:** each note fills the screen. Swipe to move between them, and use the pencil to edit or delete one.
 - **Threads:** put a note on a `~ thread ~`, then follow just that thread.
 
 ## Where notes are kept
