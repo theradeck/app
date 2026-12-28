@@ -88,11 +88,12 @@
 
   /* Timeline, the home screen: today at the left, scrolling right goes back in time */
   #timeline {
+    --horizon: 42%;
     position: fixed; inset: 0; overflow: hidden;
-    background: linear-gradient(#2c5f63, #b5714f 34%, #e3ad7c 50%, #12343b 50%);
+    background: linear-gradient(#2c5f63, #b5714f 28%, #e3ad7c var(--horizon), #12343b var(--horizon));
   }
   #sun {
-    position: absolute; left: 50%; top: 9vh; width: min(92px, 15vh); aspect-ratio: 1;
+    position: absolute; left: 50%; top: 7vh; width: min(92px, 15vh); aspect-ratio: 1;
     transform: translateX(-50%); border-radius: 50%; background: #ffe3a3;
     box-shadow: 0 0 40px 10px rgb(255 222 150 / 0.55), 0 0 120px 50px rgb(255 205 130 / 0.3);
   }
@@ -104,15 +105,15 @@
   #track.dragging { cursor: grabbing; }
   #line { position: relative; height: 100%; min-width: 100%; user-select: none; -webkit-user-select: none; }
   #bar {
-    position: absolute; top: calc(50% - 3px); right: 0; height: 6px;
+    position: absolute; top: calc(var(--horizon) - 3px); right: 0; height: 6px;
     border-radius: 3px 0 0 3px; background: var(--cream);
   }
   .mark {
-    position: absolute; top: calc(50% + 22px); transform: translateX(-50%);
+    position: absolute; top: calc(var(--horizon) + 22px); transform: translateX(-50%);
     font: 500 0.9rem/1.2 var(--sans); white-space: nowrap;
   }
   .blade {
-    position: absolute; bottom: calc(50% - 22px); width: 44px; margin-left: -22px;
+    position: absolute; bottom: calc(100% - var(--horizon) - 22px); width: 44px; margin-left: -22px;
     padding: 0; background: none; color: #16362f; border-radius: 22px;
   }
   .blade svg { position: absolute; left: 0; bottom: 22px; width: 100%; overflow: visible; fill: currentColor; }
@@ -124,6 +125,27 @@
   .blade:hover { color: #0a1f1a; }
   .blade:hover::after, .blade[aria-current]::after { width: 26px; height: 26px; }
   .blade[aria-current]::after { background: #ffd27a; }
+  /* Beneath the horizon: every note as a quote, scrolling up and down */
+  #quotes {
+    position: absolute; top: calc(var(--horizon) + 48px); left: 0; right: 0; bottom: 0;
+    padding: 26px 0 170px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+    /* Quotes fade in under the timeline and out behind the buttons */
+    -webkit-mask-image: linear-gradient(transparent, #000 26px, #000 calc(100% - 160px), transparent calc(100% - 96px));
+    mask-image: linear-gradient(transparent, #000 26px, #000 calc(100% - 160px), transparent calc(100% - 96px));
+  }
+  #quotes::-webkit-scrollbar { display: none; }
+  .quote {
+    display: block; width: max(33%, 260px); margin: 0 auto; padding: 0;
+    background: none; color: #f0c674; text-align: center; border-radius: 8px;
+    font: 400 1.125rem/1.55 var(--serif); white-space: pre-line; overflow-wrap: break-word;
+    text-wrap: pretty;
+  }
+  .quote:hover { color: #ffe3a3; }
+  .quote small { display: block; margin-top: 10px; font: 400 0.875rem/1.4 var(--sans); color: #c2a468; }
+  .sprig {
+    display: block; width: 34px; height: 24px; margin: 30px auto;
+    fill: none; stroke: #c2a468; stroke-width: 1.4; stroke-linecap: round;
+  }
   body.timeline :is(#deck, #where, .step) { visibility: hidden; }
   body.timeline :is(#time, #edit) { display: none; }
   .corner {
@@ -200,6 +222,7 @@
   <section id="timeline" aria-label="Timeline" hidden>
     <div id="sun" aria-hidden="true"></div>
     <div id="track" tabindex="-1"><div id="line"></div></div>
+    <div id="quotes"></div>
     <form id="logout" method="post" action="/logout"><button class="corner right">Log out</button></form>
     <!-- Published version only: there is no account to log out of -->
     <button id="backup" class="corner left" hidden>Backup</button>
@@ -455,6 +478,33 @@ function place(className, x, tag = 'div') {
   return el;
 }
 
+const byDate = () => all.map(note => ({ note, made: new Date(note.created_at) }))
+  .sort((a, b) => b.made - a.made);
+
+const SPRIG = '<svg class="sprig" viewBox="0 0 34 24" aria-hidden="true"><path d="M2 22h30M10 22q0-6-4-9M16 22q0-11 3-18M23 22q0-7 5-11"/></svg>';
+
+function drawQuotes() {
+  const list = $('quotes');
+  let at = 0;
+  list.replaceChildren();
+  for (const { note, made } of byDate()) {
+    if (list.childElementCount) list.insertAdjacentHTML('beforeend', SPRIG);
+    const quote = document.createElement('button');
+    quote.className = 'quote';
+    // A note already written inside quotation marks doesn't need a second pair.
+    const words = note.text.replace(/^["“]([^"“”]*)["”]$/, '$1');
+    const when = document.createElement('small');
+    const day = made.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+    when.textContent = note.thread ? `${day}  ·  ~ ${note.thread} ~` : day;
+    quote.append(`“${words}”`, when);
+    quote.onclick = () => show(null, note);
+    list.append(quote);
+    // Coming back from a card, pick up the list where that card is.
+    if (note === notes[current]) at = quote.offsetTop - 26;
+  }
+  list.scrollTop = at;
+}
+
 function drawTimeline() {
   line.replaceChildren();
   const today = new Date();
@@ -463,16 +513,14 @@ function drawTimeline() {
   bar.id = 'bar';
   place('mark', x).textContent = 'Today';
 
-  const byDate = all.map(note => ({ note, made: new Date(note.created_at) }))
-    .sort((a, b) => b.made - a.made);
-  for (const { note, made } of byDate) {
+  for (const { note, made } of byDate()) {
     x += gap(daysBetween(last, made));
     last = made;
 
     const blade = place('blade', x, 'button');
     // Height and lean come from the note's id, so each blade always looks the same.
     const seed = [...note.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7);
-    const h = Math.round(Math.min(150, innerHeight * 0.2) * (0.6 + (seed % 41) / 100));
+    const h = Math.round(Math.min(150, innerHeight * 0.18) * (0.6 + (seed % 41) / 100));
     const lean = (seed % 2 ? 1 : -1) * (8 + seed % 13);
     blade.style.height = h + 44 + 'px';
     blade.innerHTML = `<svg viewBox="0 0 44 ${h}" height="${h}" aria-hidden="true"><path
@@ -496,6 +544,7 @@ function setTimeline(open) {
   $('thread').title = $('thread').ariaLabel = open ? 'Browse threads' : 'Thread';
   if (!open) return;
   drawTimeline();
+  drawQuotes();
   const here = line.querySelector('[aria-current]');
   track.scrollLeft = here ? parseFloat(here.style.left) - track.clientWidth / 2 : 0;
 }
