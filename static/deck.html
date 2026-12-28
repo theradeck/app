@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TheraDeck</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23b5714f'/%3E%3Ccircle cx='16' cy='12' r='6' fill='%23ffe3a3'/%3E%3Cpath d='M0 21h32v4a7 7 0 0 1-7 7H7a7 7 0 0 1-7-7z' fill='%2312343b'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --cream: #fdf6ec; --ink: #12343b;
+    --serif: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
+    --sans: system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: var(--ink); color: var(--cream); }
+  button { font: 600 1rem/1 var(--sans); border: 0; cursor: pointer; }
+  button:focus-visible { outline: 3px solid var(--cream); outline-offset: 4px; }
+
+  /* The deck: one full-screen card per note, swiped sideways */
+  #deck {
+    height: 100vh; height: 100dvh; display: flex;
+    overflow-x: auto; overflow-y: hidden;
+    scroll-snap-type: x mandatory; scrollbar-width: none; outline: none;
+  }
+  #deck::-webkit-scrollbar { display: none; }
+  #deck.dragging { scroll-snap-type: none; cursor: grabbing; }
+  .card {
+    flex: 0 0 100%; height: 100%;
+    scroll-snap-align: start; scroll-snap-stop: always;
+    padding: 76px max(28px, 9vw) 132px;
+    user-select: none; -webkit-user-select: none;
+  }
+  .fit { height: 100%; display: flex; align-items: center; }
+  .fit p {
+    width: 100%; text-align: center; white-space: pre-line; text-wrap: balance;
+    font-family: var(--serif); line-height: 1.22; letter-spacing: -0.01em;
+  }
+  .fit p { overflow-wrap: break-word; }
+  .fit p.measuring { overflow-wrap: normal; }
+
+  #where {
+    /* Equal side columns keep the thread in the exact center of the screen */
+    position: fixed; top: 22px; left: 14px; right: 14px;
+    display: grid; align-items: center; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+    font: 500 0.95rem/1.3 var(--sans); pointer-events: none;
+  }
+  #date { text-align: right; }
+  #middle { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 32px; }
+  .dot { margin: 0 6px; }
+  /* The thread name. Pressed (thread view), it inverts into a pill. */
+  #name {
+    position: relative; min-width: 0; padding: 6px 9px; border-radius: 999px;
+    background: none; color: inherit; font: inherit; pointer-events: auto;
+  }
+  #name::before { content: ""; position: absolute; inset: -10px 0; } /* finger-sized */
+  #name span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #name:hover { background: rgb(0 0 0 / 0.22); }
+  #name[aria-pressed="true"] { background: var(--cream); color: var(--card); }
+
+  /* Floating controls */
+  #actions {
+    position: fixed; left: 50%; bottom: max(36px, env(safe-area-inset-bottom));
+    transform: translateX(-50%); display: flex; gap: 12px;
+    filter: drop-shadow(0 8px 14px rgb(0 0 0 / 0.28)); /* one shadow for the pair */
+  }
+  #actions button {
+    display: grid; place-items: center; width: 58px; height: 58px; padding: 0; border-radius: 50%;
+    background: var(--cream); color: var(--ink);
+  }
+  #actions button[hidden] { display: none; }
+  #actions svg {
+    width: 28px; height: 28px; fill: none; stroke: currentColor;
+    stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+  }
+  #actions button:hover { background: #fff; }
+  #actions button:active { transform: scale(0.97); }
+  .step {
+    display: none; position: fixed; bottom: 38px; width: 52px; height: 52px;
+    border-radius: 50%; background: rgb(0 0 0 / 0.22); color: var(--cream); font-size: 1.3rem;
+  }
+  .step:hover { background: rgb(0 0 0 / 0.38); }
+  #prev { left: 36px; } #next { right: 36px; }
+  @media (hover: hover) and (pointer: fine) { .step:not([hidden]) { display: block; } }
+  @media (max-width: 620px) {
+    .step { width: 40px; height: 40px; bottom: 44px; }
+    #prev { left: 12px; } #next { right: 12px; }
+  }
+
+  /* Timeline, the home screen: today at the left, scrolling right goes back in time */
+  #timeline {
+    position: fixed; inset: 0; overflow: hidden;
+    background: linear-gradient(#2c5f63, #b5714f 34%, #e3ad7c 50%, #12343b 50%);
+  }
+  #sun {
+    position: absolute; left: 50%; top: 9vh; width: min(92px, 15vh); aspect-ratio: 1;
+    transform: translateX(-50%); border-radius: 50%; background: #ffe3a3;
+    box-shadow: 0 0 40px 10px rgb(255 222 150 / 0.55), 0 0 120px 50px rgb(255 205 130 / 0.3);
+  }
+  #track {
+    position: absolute; inset: 0; overflow-x: auto; overflow-y: hidden;
+    overscroll-behavior-x: contain; scrollbar-width: none; outline: none;
+  }
+  #track::-webkit-scrollbar { display: none; }
+  #track.dragging { cursor: grabbing; }
+  #line { position: relative; height: 100%; min-width: 100%; user-select: none; -webkit-user-select: none; }
+  #bar {
+    position: absolute; top: calc(50% - 3px); right: 0; height: 6px;
+    border-radius: 3px 0 0 3px; background: var(--cream);
+  }
+  .mark {
+    position: absolute; top: calc(50% + 22px); transform: translateX(-50%);
+    font: 500 0.9rem/1.2 var(--sans); white-space: nowrap;
+  }
+  .blade {
+    position: absolute; bottom: calc(50% - 22px); width: 44px; margin-left: -22px;
+    padding: 0; background: none; color: #16362f; border-radius: 22px;
+  }
+  .blade svg { position: absolute; left: 0; bottom: 22px; width: 100%; overflow: visible; fill: currentColor; }
+  .blade::after {     /* the dot */
+    content: ""; position: absolute; left: 50%; bottom: 22px; width: 18px; height: 18px;
+    transform: translate(-50%, 50%); border-radius: 50%;
+    background: var(--cream); border: 4px solid var(--ink);
+  }
+  .blade:hover { color: #0a1f1a; }
+  .blade:hover::after, .blade[aria-current]::after { width: 26px; height: 26px; }
+  .blade[aria-current]::after { background: #ffd27a; }
+  body.timeline :is(#deck, #where, .step) { visibility: hidden; }
+  body.timeline #time { display: none; }
+  .corner {
+    position: absolute; top: 12px; padding: 15px 14px; border-radius: 999px;
+    background: none; color: var(--cream); font: 500 0.95rem/1 var(--sans); text-decoration: none;
+  }
+  .corner.left { left: 12px; } .corner.right { right: 12px; }
+  .corner:focus-visible { outline: 3px solid var(--cream); }
+  .corner:hover { background: rgb(0 0 0 / 0.22); }
+
+  /* Note box */
+  dialog {
+    width: min(520px, calc(100vw - 32px)); margin: 14vh auto auto; padding: 22px;
+    border: 0; border-radius: 20px; background: var(--cream); color: var(--ink);
+    box-shadow: 0 24px 70px rgb(0 0 0 / 0.4);
+  }
+  dialog::backdrop { background: rgb(6 22 26 / 0.6); }
+  textarea {
+    display: block; width: 100%; height: 6.4em; resize: none; border: 0; outline: 0;
+    background: none; color: inherit; font: 400 1.5rem/1.35 var(--serif);
+  }
+  .line { display: flex; align-items: baseline; gap: 10px; font: 400 1.5rem/1.35 var(--serif); }
+  .line input {
+    flex: 1; min-width: 0; padding: 4px 0; border: 0; outline: 0;
+    background: none; color: inherit; font: inherit;
+  }
+  #pills {
+    display: flex; flex-wrap: wrap; gap: 8px; max-height: 34vh; overflow-y: auto;
+    margin: -4px -4px 14px; padding: 4px;
+  }
+  #pills:empty { display: none; }
+  #pills button {
+    padding: 12px 16px; border-radius: 999px; font-weight: 500;
+    background: #e9e0d1; color: var(--ink);
+  }
+  #pills button:hover { background: #ddd1bd; }
+  #pills button[aria-pressed="true"] { background: var(--ink); color: var(--cream); }
+  #pills button:focus-visible { outline-color: var(--ink); outline-offset: 1px; }
+  dialog:focus { outline: 0; }
+  dialog h2 { font: 400 1.5rem/1.35 var(--serif); }
+  dialog > p { margin-top: 10px; font: 400 1rem/1.5 var(--sans); }
+  .choices { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  .choices button { padding: 15px 22px; border-radius: 999px; }
+  .choices button:focus-visible { outline-color: var(--ink); outline-offset: 2px; }
+  #threadList { max-height: 50vh; overflow-y: auto; margin: 10px -10px 0; }
+  #threadList button {
+    display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 16px;
+    padding: 15px 10px; border-radius: 12px; background: none; color: var(--ink);
+    text-align: left; font-weight: 600; line-height: 1.3;
+  }
+  #threadList button:hover { background: #e9e0d1; }
+  #threadList button:focus-visible { outline-color: var(--ink); outline-offset: -3px; }
+  #threadList small { flex: none; font: 500 0.9rem/1.3 var(--sans); color: #4c6266; }
+  #threadList p { padding: 0 10px; font: 400 1rem/1.5 var(--sans); color: #4c6266; }
+  textarea::placeholder, input::placeholder { color: #5d7276; opacity: 1; }
+  .row { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+  .msg { flex: 1; font: 500 0.9rem/1.3 var(--sans); color: #4c6266; }
+  .msg.error { color: #a02c1c; }
+  .row button { padding: 15px 22px; border-radius: 999px; }
+  .row button:focus-visible { outline-color: var(--ink); outline-offset: 2px; }
+  .cancel { background: none; color: var(--ink); }
+  .save { background: var(--ink); color: var(--cream); letter-spacing: 0.06em; }
+  .save:disabled { opacity: 0.4; cursor: default; }
+</style>
+</head>
+<body>
+  <main id="deck" tabindex="0" aria-label="Your insights"></main>
+  <div id="where" aria-live="polite"><span id="date"></span><span id="middle"><span id="dot" class="dot"></span><button id="name" aria-pressed="false" hidden><span></span></button><span id="dot2" class="dot" hidden>·</span></span><span id="count"></span></div>
+  <button id="prev" class="step" aria-label="Newer note" hidden>&#8592;</button>
+  <section id="timeline" aria-label="Timeline" hidden>
+    <div id="sun" aria-hidden="true"></div>
+    <div id="track" tabindex="-1"><div id="line"></div></div>
+    <form id="logout" method="post" action="/logout"><button class="corner right">Log out</button></form>
+    <!-- Published version only: there is no account to log out of -->
+    <button id="backup" class="corner left" hidden>Backup</button>
+    <a id="close" class="corner right" href="./" hidden>Close</a>
+  </section>
+
+  <div id="actions">
+    <button id="note" aria-label="New note" title="New note">
+      <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M14 5v18M5 14h18"/></svg>
+    </button>
+    <button id="thread" aria-label="Thread" title="Thread" hidden>
+      <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 11.5c3.5-5 7.5-5 11-1.5s7.5 3.5 11-1.5M3 19.5c3.5-5 7.5-5 11-1.5s7.5 3.5 11-1.5"/></svg>
+    </button>
+    <button id="time" aria-label="Timeline" title="Timeline" hidden>
+      <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 21h24M7 21q0-6-3-9M14 21q0-9 2-15M21 21q0-5 3-8"/></svg>
+    </button>
+  </div>
+  <button id="next" class="step" aria-label="Older note" hidden>&#8594;</button>
+
+  <dialog id="box" aria-label="New note">
+    <form id="form">
+      <textarea id="text" maxlength="280" aria-label="Your insight"
+        placeholder="What landed for you?"></textarea>
+      <div class="row">
+        <span id="msg" class="msg" role="status"></span>
+        <button type="button" class="cancel">Cancel</button>
+        <button id="save" class="save" disabled>SAVE</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="threadBox" tabindex="-1" aria-label="Thread for this note">
+    <form id="threadForm">
+      <div id="pills" role="group" aria-label="Threads you use"></div>
+      <div class="line">
+        <span aria-hidden="true">~</span>
+        <input id="threadText" maxlength="24" autocomplete="off"
+          aria-label="Thread" placeholder="Name this thread">
+        <span aria-hidden="true">~</span>
+      </div>
+      <div class="row">
+        <span id="threadMsg" class="msg" role="status"></span>
+        <button type="button" class="cancel">Cancel</button>
+        <button id="threadSave" class="save">SAVE</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="browseBox" aria-labelledby="browseTitle">
+    <h2 id="browseTitle">Threads</h2>
+    <div id="threadList"></div>
+    <div class="row">
+      <span class="msg"></span>
+      <button type="button" class="cancel">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="backupBox" aria-labelledby="backupTitle">
+    <h2 id="backupTitle">Backup</h2>
+    <p>Your notes are kept only in this browser. Clearing its data erases them, and Safari
+      may erase them if you don’t visit for a week. Save a copy now and then.</p>
+    <p>The copy is a plain file that anyone who opens it can read.</p>
+    <div class="choices">
+      <button type="button" id="saveCopy" class="save">Save a copy</button>
+      <button type="button" id="restore" class="save">Restore a copy</button>
+      <input type="file" id="copyFile" accept=".json,application/json" hidden>
+    </div>
+    <div class="row">
+      <span id="backupMsg" class="msg" role="status"></span>
+      <button type="button" class="cancel">Close</button>
+    </div>
+  </dialog>
+
+<script src="store.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const deck = $('deck'), box = $('box'), text = $('text'), msg = $('msg');
+const MAX = text.maxLength;
+const COLORS = [    // each card fades from the first color to the second
+  ['#12343b', '#2f6b6b'],
+  ['#5b2a35', '#a8553f'],
+  ['#1f2f4f', '#4b6a8f'],
+  ['#2b3d2a', '#5f7746'],
+  ['#4a2f1d', '#94683a'],
+];
+let all = [];       // every note, newest first
+let view = null;    // the thread being viewed, or null for the whole deck
+let notes = [];     // the notes in the deck right now: all, or one thread's
+let current = 0;    // position in notes
+
+// ---------- cards ----------
+// Counted from the oldest note, so a card keeps its colors as the deck grows.
+const colors = note => COLORS[(all.length - 1 - all.indexOf(note)) % COLORS.length];
+
+// Deal the deck for a thread (null for everything), opened at the given note.
+function show(thread, note) {
+  setTimeline(false);
+  view = thread;
+  notes = view ? all.filter(n => n.thread === view) : all;
+  current = Math.max(0, notes.indexOf(note));
+  render();
+  go(current, false);
+}
+$('name').onclick = () => {
+  const note = notes[current];
+  show(view ? null : note.thread, note);
+};
+
+function render() {
+  deck.replaceChildren(...notes.map(note => {
+    const card = document.createElement('article');
+    card.className = 'card';
+    card.style.background = `linear-gradient(165deg, ${colors(note)})`;
+    const fit = document.createElement('div');
+    fit.className = 'fit';
+    const p = document.createElement('p');
+    p.textContent = note.text;
+    fit.append(p);
+    card.append(fit);
+    return card;
+  }));
+  fitAll();
+  label();
+}
+
+// Largest type size at which the whole note fits on the card.
+function fitAll() {
+  for (const p of deck.querySelectorAll('.fit p')) {
+    const { clientWidth: w, clientHeight: h } = p.parentElement;
+    let lo = 16, hi = Math.max(16, Math.floor(Math.min(w * 0.17, h * 0.24, 120)));
+    p.classList.add('measuring');
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      p.style.fontSize = mid + 'px';
+      if (p.offsetHeight <= h && p.scrollWidth <= w) lo = mid; else hi = mid - 1;
+    }
+    p.style.fontSize = lo + 'px';
+    p.classList.remove('measuring');
+  }
+}
+
+function label() {
+  $('prev').hidden = current <= 0;
+  $('next').hidden = current >= notes.length - 1;
+  $('thread').hidden = $('time').hidden = !notes.length;
+  if (!notes.length) return;
+  const { created_at, thread } = notes[current];
+  const made = new Date(created_at);
+  // Narrow screens get a short date, to leave room for the thread.
+  const narrow = innerWidth <= 620;
+  const thisYear = made.getFullYear() === new Date().getFullYear();
+  $('date').textContent = made.toLocaleDateString(undefined,
+    !narrow ? { month: 'long', day: 'numeric', year: 'numeric' }
+    : thisYear ? { month: 'short', day: 'numeric' }
+    : { month: 'numeric', day: 'numeric', year: '2-digit' });
+  $('dot').textContent = '·';
+  $('name').hidden = $('dot2').hidden = !thread;
+  $('name').firstChild.textContent = `~ ${thread} ~`;
+  $('name').ariaPressed = String(!!view);
+  $('name').title = view ? 'Back to all notes' : 'See only this thread';
+  $('name').style.setProperty('--card', colors(notes[current])[0]);
+  $('count').textContent = `${current + 1} of ${notes.length}`;
+}
+
+function go(i, smooth = true) {
+  i = Math.max(0, Math.min(notes.length - 1, i));
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  deck.scrollTo({ left: i * deck.clientWidth, behavior: smooth && !calm ? 'smooth' : 'instant' });
+}
+
+deck.addEventListener('scroll', () => {
+  const i = Math.round(deck.scrollLeft / deck.clientWidth);
+  if (i !== current && notes[i]) { current = i; label(); }
+});
+new ResizeObserver(() => { const i = current; fitAll(); label(); go(i, false); }).observe(deck);
+
+// Touch and trackpad swipes are native scrolling. This adds dragging with a mouse.
+let drag = null, settle;
+deck.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'mouse' || e.button !== 0 || notes.length < 2) return;
+  clearTimeout(settle);
+  drag = { x: e.clientX, left: deck.scrollLeft, from: current };
+  deck.setPointerCapture(e.pointerId);
+  deck.classList.add('dragging');
+});
+deck.addEventListener('pointermove', e => {
+  if (drag) deck.scrollLeft = drag.left - (e.clientX - drag.x);
+});
+function endDrag(e) {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  go(drag.from + (dx < -50 ? 1 : dx > 50 ? -1 : 0));
+  drag = null;
+  settle = setTimeout(() => deck.classList.remove('dragging'), 600);
+}
+deck.addEventListener('pointerup', endDrag);
+deck.addEventListener('pointercancel', endDrag);
+
+$('prev').onclick = () => go(current - 1);
+$('next').onclick = () => go(current + 1);
+document.addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]')) return;
+  if (!$('timeline').hidden) {
+    if (e.key === 'ArrowLeft') track.scrollBy({ left: -160, behavior: 'smooth' });
+    if (e.key === 'ArrowRight') track.scrollBy({ left: 160, behavior: 'smooth' });
+    return;
+  }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    go(current + (e.key === 'ArrowRight' ? 1 : -1));
+  }
+});
+
+// ---------- timeline ----------
+const track = $('track'), line = $('line');
+const midnight = date => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+const daysBetween = (later, earlier) =>
+  Math.max(0, Math.round((midnight(later) - midnight(earlier)) / 864e5));
+// Longer gaps look longer, but less than proportionally, so a month off isn't
+// an endless empty scroll. Same-day notes still sit a fingertip apart.
+const gap = days => (44 + 16 * days ** 0.7) * Math.min(2, Math.max(1, innerWidth / 500));
+
+function place(className, x, tag = 'div') {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.style.left = x + 'px';
+  line.append(el);
+  return el;
+}
+
+function drawTimeline() {
+  line.replaceChildren();
+  const today = new Date();
+  let x = 48, last = today, month = '';
+  const bar = place('', x);
+  bar.id = 'bar';
+  place('mark', x).textContent = 'Today';
+
+  const byDate = all.map(note => ({ note, made: new Date(note.created_at) }))
+    .sort((a, b) => b.made - a.made);
+  for (const { note, made } of byDate) {
+    x += gap(daysBetween(last, made));
+    last = made;
+
+    const blade = place('blade', x, 'button');
+    // Height and lean come from the note's id, so each blade always looks the same.
+    const seed = [...note.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7);
+    const h = Math.round(Math.min(150, innerHeight * 0.2) * (0.6 + (seed % 41) / 100));
+    const lean = (seed % 2 ? 1 : -1) * (8 + seed % 13);
+    blade.style.height = h + 44 + 'px';
+    blade.innerHTML = `<svg viewBox="0 0 44 ${h}" height="${h}" aria-hidden="true"><path
+      d="M18 ${h}Q18 ${h * 0.45} ${22 + lean} 0Q27 ${h * 0.5} 26 ${h}Z"/></svg>`;
+    const day = made.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+    blade.title = blade.ariaLabel = note.thread ? `${day}  ~ ${note.thread} ~` : day;
+    if (note === notes[current]) blade.ariaCurrent = 'true';
+    blade.onclick = () => show(null, note);
+
+    // Name each month once, at its latest note.
+    const name = made.toLocaleDateString(undefined, made.getFullYear() === today.getFullYear()
+      ? { month: 'short' } : { month: 'short', year: 'numeric' });
+    if (name !== month) place('mark', x).textContent = month = name;
+  }
+  line.style.width = x + 72 + 'px';
+}
+
+function setTimeline(open) {
+  $('timeline').hidden = !open;
+  document.body.classList.toggle('timeline', open);
+  $('thread').title = $('thread').ariaLabel = open ? 'Browse threads' : 'Thread';
+  if (!open) return;
+  drawTimeline();
+  const here = line.querySelector('[aria-current]');
+  track.scrollLeft = here ? parseFloat(here.style.left) - track.clientWidth / 2 : 0;
+}
+$('time').onclick = () => {
+  // The timeline shows every note, so leave thread view on the way there.
+  if (view) show(null, notes[current]);
+  setTimeline(true);
+};
+addEventListener('resize', () => { if (!$('timeline').hidden) drawTimeline(); });
+
+// Touch and trackpad scroll natively. A mouse can drag, or use its wheel.
+track.addEventListener('wheel', e => {
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) track.scrollLeft += e.deltaY;
+}, { passive: true });
+let pull = null, pulled = false;
+track.addEventListener('pointerdown', e => {
+  pulled = false;
+  if (e.pointerType === 'mouse' && e.button === 0) pull = { x: e.clientX, left: track.scrollLeft };
+});
+addEventListener('pointermove', e => {
+  if (!pull) return;
+  const dx = e.clientX - pull.x;
+  if (Math.abs(dx) > 5) { pulled = true; track.classList.add('dragging'); }
+  if (pulled) track.scrollLeft = pull.left - dx;
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  addEventListener(type, () => { pull = null; track.classList.remove('dragging'); });
+}
+// Letting go of a drag over a blade shouldn't open that note.
+track.addEventListener('click', e => {
+  if (pulled) { e.stopPropagation(); pulled = false; }
+}, true);
+
+// ---------- popups ----------
+function say(el, message, isError = false) {
+  el.textContent = message;
+  el.classList.toggle('error', isError);
+}
+for (const d of document.querySelectorAll('dialog')) {
+  d.querySelector('.cancel').onclick = () => d.close();
+  d.addEventListener('pointerdown', e => {
+    if (e.target !== d) return;
+    const r = d.getBoundingClientRect();
+    const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    if (!inside) { e.preventDefault(); d.close(); }
+  });
+}
+// ---------- writing a note ----------
+let saving = false;
+function typed() {
+  const left = MAX - text.value.length;
+  say(msg, left <= 60 ? `${left} left` : view ? `Adds to ~ ${view} ~` : '');
+  $('save').disabled = saving || !text.value.trim();
+}
+// Closing without saving keeps the draft, so a stray tap can't lose a thought.
+$('note').onclick = () => { box.showModal(); text.focus(); typed(); };
+text.addEventListener('input', typed);
+text.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('form').requestSubmit(); }
+});
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (saving || !text.value.trim()) return;
+  saving = true; text.readOnly = true; typed();
+  try {
+    const note = await store.add(text.value, view || '');
+    all.unshift(note);
+    text.value = '';
+    box.close();
+    show(view, note);
+  } catch (err) {
+    say(msg, err.message, true);
+  } finally {
+    saving = false; text.readOnly = false;
+    $('save').disabled = !text.value.trim();
+  }
+});
+
+// ---------- putting the current note on a thread ----------
+const threadBox = $('threadBox'), threadText = $('threadText');
+// Each thread's number of notes, most recently used thread first.
+function countThreads() {
+  const counts = new Map();
+  for (const { thread } of all) {
+    if (thread) counts.set(thread, (counts.get(thread) || 0) + 1);
+  }
+  return counts;
+}
+
+let threading = null;   // the note the popup was opened for
+$('thread').onclick = () => $('timeline').hidden ? chooseThread() : browseThreads();
+
+function chooseThread() {
+  threading = notes[current];
+  threadText.value = threading.thread || '';
+  say($('threadMsg'), '');
+  const used = [...countThreads().keys()];
+  $('pills').replaceChildren(...used.map(name => {
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    const mine = name === threading.thread;     // tapping it again takes the note off
+    pill.textContent = mine ? `${name}  ×` : name;
+    pill.ariaLabel = mine ? `Remove from ${name}` : name;
+    pill.dataset.thread = name;
+    pill.onclick = () => saveThread(mine ? '' : name);
+    return pill;
+  }));
+  markPill();
+  threadBox.showModal();
+  // On a phone, focusing the text field would raise the keyboard over the pills.
+  if (used.length && matchMedia('(pointer: coarse)').matches) threadBox.focus();
+  else threadText.select();
+}
+// From the timeline: pick a thread to dive into.
+function browseThreads() {
+  const rows = [...countThreads()].map(([name, count]) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    const cards = document.createElement('small');
+    cards.textContent = count === 1 ? '1 card' : `${count} cards`;
+    row.append(`~ ${name} ~`, cards);
+    row.onclick = () => { $('browseBox').close(); show(name); };
+    return row;
+  });
+  if (!rows.length) {
+    const empty = document.createElement('p');
+    empty.textContent = 'No threads yet. Open a note and tap the wavy lines to start one.';
+    rows.push(empty);
+  }
+  $('threadList').replaceChildren(...rows);
+  $('browseBox').showModal();
+}
+
+function markPill() {
+  const name = threadText.value.trim().toLowerCase();
+  for (const pill of $('pills').children) {
+    pill.ariaPressed = String(pill.dataset.thread.toLowerCase() === name);
+  }
+}
+threadText.addEventListener('input', markPill);
+$('threadForm').addEventListener('submit', e => { e.preventDefault(); saveThread(threadText.value); });
+
+async function saveThread(thread) {
+  if ($('threadSave').disabled) return;
+  $('threadSave').disabled = true;
+  try {
+    const saved = await store.setThread(threading.id, thread);
+    threading.thread = saved.thread;
+    threadBox.close();
+    // A card moved off the thread being viewed: go back to the whole deck, still on it.
+    if (view && saved.thread !== view) show(null, threading);
+    else label();
+  } catch (err) {
+    say($('threadMsg'), err.message, true);
+  } finally {
+    $('threadSave').disabled = false;
+  }
+}
+
+// ---------- backup (published version only) ----------
+if (store.inBrowser) {
+  $('logout').hidden = true;
+  $('backup').hidden = $('close').hidden = false;
+}
+$('backup').onclick = () => {
+  $('saveCopy').disabled = !all.length;
+  say($('backupMsg'), '');
+  $('backupBox').showModal();
+};
+$('saveCopy').onclick = async () => {
+  try {
+    const json = JSON.stringify(await store.list(), null, 2);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    link.download = `theradeck-${new Date().toLocaleDateString('sv')}.json`;   // 2026-12-28
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  } catch (err) { say($('backupMsg'), err.message, true); }
+};
+$('restore').onclick = () => $('copyFile').click();
+$('copyFile').onchange = async () => {
+  const file = $('copyFile').files[0];
+  if (!file) return;
+  try {
+    const added = await store.restore(await file.text());
+    await load();
+    $('saveCopy').disabled = !all.length;
+    say($('backupMsg'), added ? `${added} ${added === 1 ? 'note' : 'notes'} added`
+                              : 'Those notes are already here');
+  } catch (err) { say($('backupMsg'), err.message, true); }
+  $('copyFile').value = '';   // so the same file can be picked again
+};
+
+async function load() {
+  all = (await store.list()).reverse();
+  show(null);
+  setTimeline(true);
+}
+load().catch(err => { $('dot').textContent = err.message; });
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# Private notes. Never commit these.
+data/
+theradeck-*.json
+
+site/
+__pycache__/
+.claude/
+.DS_Store
